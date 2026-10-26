@@ -1,0 +1,40 @@
+{
+  "name": "cite-rag",
+  "version": "0.1.0",
+  "description": "Motor RAG local estructurado por AST con cohesión de secciones, almacenamiento en disco y verificación estricta de citas",
+  "type": "module",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "bin": {
+    "cite-rag": "bin/cite-rag.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": [
+    "rag",
+    "ast",
+    "sqlite",
+    "fts5",
+    "bm25",
+    "mcp",
+    "citations",
+    "grounding",
+    "rerank"
+  ],
+  "author": "Enyerber Franco",
+  "license": "MIT",
+  "engines": {
+    "node": ">= 20.0.0"
+  },
+  "dependencies": {
+    "mammoth": "^1.13.0",
+    "pdf-parse": "^2.4.5"
+  }
+}

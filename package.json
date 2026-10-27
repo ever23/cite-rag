@@ -1,6 +1,6 @@
 {
   "name": "cite-rag",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Motor RAG local estructurado por AST con cohesión de secciones, almacenamiento en disco y verificación estricta de citas",
   "type": "module",
   "main": "src/index.js",

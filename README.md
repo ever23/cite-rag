@@ -197,6 +197,6 @@ npm test
 
 ---
 
-## 📄 Licencia
+## 🔒 Licencia
 
-MIT © [Enyerber Franco](https://github.com/enyerberfranco)
+Propietaria y privada. Todos los derechos reservados © [Enyerber Franco](https://github.com/enyerberfranco). Prohibida su distribución o uso no autorizado.

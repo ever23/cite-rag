@@ -1,6 +1,7 @@
 {
   "name": "cite-rag",
   "version": "0.2.1",
+  "private": true,
   "description": "Motor RAG local estructurado por AST con cohesión de secciones, almacenamiento en disco y verificación estricta de citas",
   "type": "module",
   "main": "src/index.js",
@@ -11,7 +12,6 @@
   "files": [
     "bin",
     "src",
-    "LICENSE",
     "README.md"
   ],
   "scripts": {
@@ -29,7 +29,7 @@
     "rerank"
   ],
   "author": "Enyerber Franco",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "engines": {
     "node": ">= 20.0.0"
   },

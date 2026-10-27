@@ -132,6 +132,21 @@ export async function extractPdf(filePath, options = {}) {
   const llm = options.llm || null;
 
   // 1. Extraer texto estático con pdf-parse
+  // Polyfill de DOMMatrix para entornos headless / Node.js / Termux donde no existe canvas nativo
+  if (typeof globalThis.DOMMatrix === 'undefined') {
+    globalThis.DOMMatrix = class DOMMatrix {
+      constructor() {
+        this.a = 1; this.b = 0; this.c = 0; this.d = 1; this.e = 0; this.f = 0;
+      }
+      translate() { return this; }
+      scale() { return this; }
+      rotate() { return this; }
+      multiply() { return this; }
+      preMultiplySelf() { return this; }
+      invertSelf() { return this; }
+    };
+  }
+
   let nativePages = [];
   const pdfLib = require('pdf-parse');
 

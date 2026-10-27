@@ -23,6 +23,43 @@ export function countPdfPages(buffer) {
 }
 
 /**
+ * Generates the OCR prompt in English for token efficiency, with an anti-recitation variant.
+ * @param {number} rangeStart
+ * @param {number} rangeEnd
+ * @param {boolean} [avoidRecitation=false]
+ * @returns {string}
+ */
+export function buildOcrPrompt(rangeStart, rangeEnd, avoidRecitation = false) {
+  if (avoidRecitation) {
+    return `Act as an academic document analyst.
+Extract and structure the normative and educational content from PAGE ${rangeStart} to PAGE ${rangeEnd} (inclusive) of the attached document into clean Markdown.
+
+Formatting instructions:
+1. Ignore any pages outside the range ${rangeStart} to ${rangeEnd}.
+2. Begin each page with this exact marker:
+=== PÁGINA X ===
+(where X is the physical document page number, from ${rangeStart} to ${rangeEnd}).
+3. Structure all chapters, sections, articles, tables, numbers, and bullet points clearly in Markdown, retaining original wording, codes, and numerical data in their original language.
+4. If a page within range is completely blank or contains only unreadable stamps, write === PÁGINA X === followed by "[Página sin texto normativo]".
+
+Begin with === PÁGINA ${rangeStart} ===:`;
+  }
+
+  return `Act as an academic document structure analyzer.
+Process EXCLUSIVELY from PAGE ${rangeStart} to PAGE ${rangeEnd} (inclusive) of the attached document.
+
+Rules:
+1. Ignore any pages outside the range ${rangeStart} to ${rangeEnd}.
+2. Precede each page with this exact delimiter:
+=== PÁGINA X ===
+(where X is the physical document page number, from ${rangeStart} to ${rangeEnd}).
+3. Extract all titles, articles, sections, tables, and paragraphs in clear Markdown format, preserving numbers, codes, and exact text in the original language.
+4. If a page has no readable normative text or only unreadable stamps, write === PÁGINA X === followed by "[Página sin texto normativo]".
+
+Begin immediately with === PÁGINA ${rangeStart} ===:`;
+}
+
+/**
  * Parsea el texto devuelto por el LLM delimitado por "=== PÁGINA X ===".
  * @param {string} rawText
  * @param {number} defaultStart
@@ -199,53 +236,59 @@ export async function extractPdf(filePath, options = {}) {
     }
     if (allPresent) continue;
 
-    const prompt = `You are a high-precision document OCR digitizer for scanned documents.
-Process EXCLUSIVELY from PAGE ${startPage} to PAGE ${endPage} (inclusive) of the attached PDF.
-
-Mandatory rules:
-1. Ignore any page before ${startPage} or after ${endPage}.
-2. Precede the content of each page with this exact header:
-=== PÁGINA X ===
-(where X is the physical PDF page number, from ${startPage} to ${endPage}).
-3. Faithfully transcribe all headings, articles, tables, numbers, and paragraphs exactly as written in the original language.
-4. If a page within range is completely blank or unreadable, output === PÁGINA X === followed by "[Página sin texto normativo]".
-
-Begin immediately with === PÁGINA ${startPage} ===:`;
+    const callOcr = async (start, end, avoidRecitation = false) => {
+      const prompt = buildOcrPrompt(start, end, avoidRecitation);
+      const opts = {
+        type: 'ocr',
+        fileName,
+        fileBuffer: buffer,
+        mimeType: 'application/pdf',
+        rangeStart: start,
+        rangeEnd: end,
+        avoidRecitation,
+        temperature: avoidRecitation ? 0.25 : 0.1
+      };
+      if (typeof llm === 'function') {
+        return await llm(prompt, opts);
+      } else if (typeof llm?.ocr === 'function') {
+        return await llm.ocr(prompt, opts);
+      }
+      return '';
+    };
 
     try {
-      let rawText = '';
-      if (typeof llm === 'function') {
-        rawText = await llm(prompt, {
-          type: 'ocr',
-          fileName,
-          fileBuffer: buffer,
-          mimeType: 'application/pdf',
-          rangeStart: startPage,
-          rangeEnd: endPage
-        });
-      } else if (typeof llm?.ocr === 'function') {
-        rawText = await llm.ocr(prompt, {
-          fileName,
-          fileBuffer: buffer,
-          mimeType: 'application/pdf',
-          rangeStart: startPage,
-          rangeEnd: endPage
-        });
-      }
-
+      const rawText = await callOcr(startPage, endPage, false);
       const parsedPages = parseBatchIntoPages(rawText, startPage, endPage);
 
       for (const pg of parsedPages) {
         finalOcrPagesMap.set(pg.num, pg.text);
       }
 
-      // Guardar incrementalmente en SQLite tras cada lote
       if (storage && parsedPages.length > 0) {
         storage.saveOcrBatch(documentId, fileName, parsedPages);
       }
     } catch (err) {
-      console.warn(`[cite-rag] ⚠️ Error en lote OCR págs ${startPage}-${endPage} de '${fileName}': ${err.message}`);
-      break;
+      console.warn(`[cite-rag] ⚠️ Lote OCR págs ${startPage}-${endPage} falló (${err.message}).`);
+
+      // Si el lote de varias páginas falla (ej. RECITATION o corte), rescatar página por página
+      if (endPage > startPage) {
+        console.warn(`[cite-rag] 🔄 Reintentando páginas ${startPage}-${endPage} individualmente con modo estructurado anti-RECITATION...`);
+        for (let singlePage = startPage; singlePage <= endPage; singlePage++) {
+          if (finalOcrPagesMap.has(singlePage)) continue;
+          try {
+            const singleText = await callOcr(singlePage, singlePage, true);
+            const singleParsed = parseBatchIntoPages(singleText, singlePage, singlePage);
+            for (const pg of singleParsed) {
+              finalOcrPagesMap.set(pg.num, pg.text);
+            }
+            if (storage && singleParsed.length > 0) {
+              storage.saveOcrBatch(documentId, fileName, singleParsed);
+            }
+          } catch (singleErr) {
+            console.warn(`[cite-rag] ⚠️ No se obtuvo transcripción para la página ${singlePage} de '${fileName}': ${singleErr.message}`);
+          }
+        }
+      }
     }
   }
 

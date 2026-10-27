@@ -60,4 +60,21 @@ Artículo 2. La escala de calificaciones comprende del 1 al 20.
 
     storage.close();
   });
+
+  await t.test('3. parseBatchIntoPages: includeEmpty=true preserva páginas vacías para trazabilidad en SQLite', () => {
+    const rawBatchResponse = `
+=== PÁGINA 1 ===
+Artículo 1. Texto de prueba.
+
+=== PÁGINA 2 ===
+[Página sin texto normativo]
+    `;
+
+    const pages = parseBatchIntoPages(rawBatchResponse, 1, 2, { includeEmpty: true });
+    assert.strictEqual(pages.length, 2);
+    assert.strictEqual(pages[0].num, 1);
+    assert.strictEqual(pages[0].text, 'Artículo 1. Texto de prueba.');
+    assert.strictEqual(pages[1].num, 2);
+    assert.strictEqual(pages[1].text, '');
+  });
 });

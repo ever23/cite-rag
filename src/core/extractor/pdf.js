@@ -64,9 +64,11 @@ Begin immediately with === PÁGINA ${rangeStart} ===:`;
  * @param {string} rawText
  * @param {number} defaultStart
  * @param {number} defaultEnd
+ * @param {Object} [options]
+ * @param {boolean} [options.includeEmpty=false] - Si es true, incluye páginas marcadas sin texto normativo con text: ''
  * @returns {Array<{ num: number, text: string }>}
  */
-export function parseBatchIntoPages(rawText, defaultStart, defaultEnd) {
+export function parseBatchIntoPages(rawText, defaultStart, defaultEnd, { includeEmpty = false } = {}) {
   const pages = [];
   if (!rawText || typeof rawText !== 'string') return pages;
 
@@ -78,17 +80,25 @@ export function parseBatchIntoPages(rawText, defaultStart, defaultEnd) {
       const pageNum = parseInt(matches[i][1], 10);
       const contentStart = matches[i].index + matches[i][0].length;
       const contentEnd = (i + 1 < matches.length) ? matches[i + 1].index : rawText.length;
-      const pageContent = rawText.slice(contentStart, contentEnd).trim();
+      const rawContent = rawText.slice(contentStart, contentEnd).trim();
+      const isBlank = !rawContent || rawContent.includes('[Página sin texto normativo]');
 
-      if (!Number.isNaN(pageNum) && pageContent && !pageContent.includes('[Página sin texto normativo]')) {
-        pages.push({ num: pageNum, text: pageContent });
+      if (!Number.isNaN(pageNum)) {
+        if (!isBlank) {
+          pages.push({ num: pageNum, text: rawContent });
+        } else if (includeEmpty) {
+          pages.push({ num: pageNum, text: '' });
+        }
       }
     }
   } else {
     // Si el LLM devolvió el texto sin el marcador para un lote de 1 página
     const trimmed = rawText.trim();
-    if (trimmed && !trimmed.includes('[Página sin texto normativo]')) {
+    const isBlank = !trimmed || trimmed.includes('[Página sin texto normativo]');
+    if (!isBlank) {
       pages.push({ num: defaultStart, text: trimmed });
+    } else if (includeEmpty) {
+      pages.push({ num: defaultStart, text: '' });
     }
   }
 
@@ -96,37 +106,8 @@ export function parseBatchIntoPages(rawText, defaultStart, defaultEnd) {
 }
 
 /**
- * Busca si existe un archivo de caché OCR externo preexistente (ej. de Notas).
- * @param {string} filePath
- * @param {string} fileName
- * @param {string} [category]
- * @returns {Array<{ num: number, text: string }>|null}
- */
-export function findExternalOcrJson(filePath, fileName, category = 'general') {
-  const dir = path.dirname(filePath);
-  const possiblePaths = [
-    path.join(dir, 'ocr', category.toLowerCase(), `${fileName}.ocr.json`),
-    path.join(dir, 'ocr', `${fileName}.ocr.json`),
-    path.join(dir, `${fileName}.ocr.json`),
-    path.join(dir, 'index', 'ocr', category.toLowerCase(), `${fileName}.ocr.json`),
-    path.join(path.dirname(dir), 'index', 'ocr', category.toLowerCase(), `${fileName}.ocr.json`)
-  ];
-
-  for (const p of possiblePaths) {
-    if (fs.existsSync(p)) {
-      try {
-        const data = JSON.parse(fs.readFileSync(p, 'utf8'));
-        if (Array.isArray(data.pages) && data.pages.length > 0) {
-          return data.pages.map(pg => ({ num: Number(pg.num), text: pg.text || '' }));
-        }
-      } catch { /* continuar */ }
-    }
-  }
-  return null;
-}
-
-/**
  * Extrae texto de un archivo PDF, activando el subsistema OCR si el PDF es escaneado.
+ * Todo el almacenamiento, verificación de integridad y reanudación incremental se maneja en SQLite3.
  *
  * @param {string} filePath
  * @param {Object} [options]
@@ -188,45 +169,63 @@ export async function extractPdf(filePath, options = {}) {
     return nativePages;
   }
 
-  // 3. SUBSISTEMA DE OCR:
-  // Paso A: Verificar si ya existe en la tabla ocr_cache de SQLite
+  // 3. SUBSISTEMA DE OCR (100% SQLite3):
+  const finalOcrPagesMap = new Map();
+
+  // Paso A: Cargar todas las páginas ya registradas en la base de datos SQLite
   if (storage) {
-    const cachedOcr = storage.getOcrPages(documentId);
-    if (cachedOcr.length >= effectiveTotalPages) {
-      return cachedOcr;
+    const cachedRows = storage.getOcrPages(documentId);
+    for (const p of cachedRows) {
+      if (p && typeof p.num === 'number') {
+        finalOcrPagesMap.set(p.num, p.text || '');
+      }
     }
   }
 
-  // Paso B: Verificar si existe una caché externa .ocr.json (ej. de Notas)
-  const externalPages = findExternalOcrJson(filePath, fileName, category);
-  if (externalPages && externalPages.length > 0) {
-    if (storage) {
-      storage.saveOcrBatch(documentId, fileName, externalPages);
+  // Paso B: Verificar si el documento ya está completamente transcrito en SQLite
+  let isComplete = effectiveTotalPages > 0 && finalOcrPagesMap.size >= effectiveTotalPages;
+  if (!isComplete && finalOcrPagesMap.size > 0) {
+    // Si tiene al menos todas las páginas desde 1 hasta effectiveTotalPages
+    isComplete = true;
+    for (let p = 1; p <= effectiveTotalPages; p++) {
+      if (!finalOcrPagesMap.has(p)) {
+        isComplete = false;
+        break;
+      }
     }
-    return externalPages;
   }
 
-  // Paso C: Si no hay LLM configurado, retornar lo que haya nativo con advertencia
+  if (isComplete) {
+    console.log(`[cite-rag] ⚡ OCR completo cargado desde SQLite para '${fileName}' (${finalOcrPagesMap.size}/${effectiveTotalPages} págs).`);
+    return Array.from(finalOcrPagesMap.entries())
+      .map(([num, text]) => ({ num, text }))
+      .filter(p => p.text && p.text.trim().length > 0)
+      .sort((a, b) => a.num - b.num);
+  }
+
+  // Paso C: Si no hay LLM configurado, retornar lo disponible en SQLite con advertencia
   if (!llm) {
-    console.warn(`[cite-rag] ⚠️ El archivo '${fileName}' es un PDF escaneado (${totalChars} caracteres en ${effectiveTotalPages} págs). Se requiere adaptador LLM o archivo .ocr.json para transcribirlo.`);
+    console.warn(`[cite-rag] ⚠️ El archivo '${fileName}' es un PDF escaneado (${totalChars} caracteres en ${effectiveTotalPages} págs). Se requiere adaptador LLM configurado para transcribirlo.`);
+    if (finalOcrPagesMap.size > 0) {
+      return Array.from(finalOcrPagesMap.entries())
+        .map(([num, text]) => ({ num, text }))
+        .filter(p => p.text && p.text.trim().length > 0)
+        .sort((a, b) => a.num - b.num);
+    }
     return nativePages.filter(p => p.text.trim().length > 0);
   }
 
-  // Paso D: Procesar por lotes de 5 páginas con la función LLM del usuario
-  console.log(`[cite-rag] 📄 Iniciando OCR asistido por LLM para '${fileName}' (${effectiveTotalPages} páginas)...`);
-  const finalOcrPagesMap = new Map();
-
-  // Si ya había páginas previas en SQLite, cargarlas para reanudar
-  if (storage) {
-    for (const p of storage.getOcrPages(documentId)) {
-      finalOcrPagesMap.set(p.num, p.text);
-    }
+  // Paso D: Procesar por lotes de 5 páginas reanudando exactamente donde quedó
+  if (finalOcrPagesMap.size > 0) {
+    console.log(`[cite-rag] 🔄 Retomando OCR incremental para '${fileName}' (${finalOcrPagesMap.size}/${effectiveTotalPages} págs ya en SQLite)...`);
+  } else {
+    console.log(`[cite-rag] 📄 Iniciando OCR asistido por LLM para '${fileName}' (${effectiveTotalPages} páginas)...`);
   }
 
   for (let startPage = 1; startPage <= effectiveTotalPages; startPage += OCR_PAGES_PER_BATCH) {
     const endPage = Math.min(effectiveTotalPages, startPage + OCR_PAGES_PER_BATCH - 1);
 
-    // Si todas las páginas de este lote ya están en caché, saltarlo
+    // Si todas las páginas de este lote ya están en SQLite, saltarlo
     let allPresent = true;
     for (let p = startPage; p <= endPage; p++) {
       if (!finalOcrPagesMap.has(p)) {
@@ -258,12 +257,13 @@ export async function extractPdf(filePath, options = {}) {
 
     try {
       const rawText = await callOcr(startPage, endPage, false);
-      const parsedPages = parseBatchIntoPages(rawText, startPage, endPage);
+      const parsedPages = parseBatchIntoPages(rawText, startPage, endPage, { includeEmpty: true });
 
       for (const pg of parsedPages) {
-        finalOcrPagesMap.set(pg.num, pg.text);
+        finalOcrPagesMap.set(pg.num, pg.text || '');
       }
 
+      // Guardar incrementalmente en SQLite
       if (storage && parsedPages.length > 0) {
         storage.saveOcrBatch(documentId, fileName, parsedPages);
       }
@@ -277,9 +277,9 @@ export async function extractPdf(filePath, options = {}) {
           if (finalOcrPagesMap.has(singlePage)) continue;
           try {
             const singleText = await callOcr(singlePage, singlePage, true);
-            const singleParsed = parseBatchIntoPages(singleText, singlePage, singlePage);
+            const singleParsed = parseBatchIntoPages(singleText, singlePage, singlePage, { includeEmpty: true });
             for (const pg of singleParsed) {
-              finalOcrPagesMap.set(pg.num, pg.text);
+              finalOcrPagesMap.set(pg.num, pg.text || '');
             }
             if (storage && singleParsed.length > 0) {
               storage.saveOcrBatch(documentId, fileName, singleParsed);
@@ -292,8 +292,13 @@ export async function extractPdf(filePath, options = {}) {
     }
   }
 
+  if (storage && finalOcrPagesMap.size > 0) {
+    console.log(`[cite-rag] 💾 Progreso OCR guardado en SQLite para '${fileName}': ${finalOcrPagesMap.size}/${effectiveTotalPages} páginas.`);
+  }
+
   const result = Array.from(finalOcrPagesMap.entries())
     .map(([num, text]) => ({ num, text }))
+    .filter(p => p.text && p.text.trim().length > 0)
     .sort((a, b) => a.num - b.num);
 
   return result.length > 0 ? result : nativePages;

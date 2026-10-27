@@ -11,17 +11,18 @@ import { verificarGrounding } from './ai/grounding.js';
 
 export const DEFAULT_ABSTENCION = 'No se encontró información suficiente en los documentos para responder a esta consulta con citas verificables.';
 
-export const DEFAULT_GENERATOR_SYSTEM_PROMPT = `Eres un asistente de consulta documental con máxima fidelidad a las fuentes provistas.
-Responde a la consulta del usuario ÚNICAMENTE basándote en los pasajes provistos.
-Regla obligatoria: Debes extraer y reportar las citas textuales exactas que justifican tu respuesta.
-Si los pasajes no contienen la respuesta a la consulta, declara "encontrado: false".
+export const DEFAULT_GENERATOR_SYSTEM_PROMPT = `You are a faithful document QA assistant.
+Answer the user query SOLELY based on the provided passages.
+Mandatory rule: You must extract and report exact literal citations supporting your answer.
+If the passages do not contain enough evidence to answer, set "encontrado": false.
+Reply in the same language as the user query.
 
-Responde en formato JSON estricto con la siguiente estructura:
+Output ONLY valid JSON matching this schema:
 {
   "encontrado": true | false,
-  "respuesta": "Tu respuesta redactada basándote en los pasajes...",
+  "respuesta": "Your answer text based on the passages...",
   "citas": [
-    { "chunk_id": "ID_DEL_CHUNK", "texto_literal": "Cita textual exacta extraída del pasaje" }
+    { "chunk_id": "CHUNK_ID", "texto_literal": "Exact literal quote extracted from the passage" }
   ]
 }`;
 
@@ -316,10 +317,10 @@ export class CiteRag {
     try {
       if (typeof this.llm === 'function') {
         const contextBlock = finalChunks.map(c =>
-          `=== CHUNK_ID: ${c.id} (Documento: ${c.file_name}, Página: ${c.page}) ===\n${c.text}`
+          `=== CHUNK_ID: ${c.id} (Doc: ${c.file_name}, Page: ${c.page}) ===\n${c.text}`
         ).join('\n\n');
 
-        const prompt = `CONSULTA DEL USUARIO:\n"${pregunta}"\n\nPASAJES OFICIALES:\n${contextBlock}\n\nResponde en el formato JSON indicado:`;
+        const prompt = `USER QUERY:\n"${pregunta}"\n\nOFFICIAL PASSAGES:\n${contextBlock}\n\nRespond with the required JSON structure:`;
         const rawGen = await this.llm(prompt, {
           type: 'generate',
           systemPrompt: DEFAULT_GENERATOR_SYSTEM_PROMPT

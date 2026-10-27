@@ -199,18 +199,18 @@ export async function extractPdf(filePath, options = {}) {
     }
     if (allPresent) continue;
 
-    const prompt = `Actúa como un digitalizador documental de alta precisión para este archivo escaneado.
-Procesa EXCLUSIVAMENTE desde la PÁGINA ${startPage} hasta la PÁGINA ${endPage} (inclusive) del documento PDF adjunto.
+    const prompt = `You are a high-precision document OCR digitizer for scanned documents.
+Process EXCLUSIVELY from PAGE ${startPage} to PAGE ${endPage} (inclusive) of the attached PDF.
 
-Reglas obligatorias:
-1. Ignora cualquier página anterior a la ${startPage} o posterior a la ${endPage}.
-2. Antes del contenido de cada página, coloca obligatoriamente el marcador exacto:
+Mandatory rules:
+1. Ignore any page before ${startPage} or after ${endPage}.
+2. Precede the content of each page with this exact header:
 === PÁGINA X ===
-(donde X es el número de página física del PDF, desde ${startPage} hasta ${endPage}).
-3. Digitaliza con fidelidad el contenido de todos los Títulos, Capítulos, Secciones, Artículos, tablas y parágrafos presentes en cada página.
-4. Si una página dentro del rango está completamente en blanco o solo tiene un sello ilegible, escribe === PÁGINA X === seguido de "[Página sin texto normativo]".
+(where X is the physical PDF page number, from ${startPage} to ${endPage}).
+3. Faithfully transcribe all headings, articles, tables, numbers, and paragraphs exactly as written in the original language.
+4. If a page within range is completely blank or unreadable, output === PÁGINA X === followed by "[Página sin texto normativo]".
 
-Comienza inmediatamente con === PÁGINA ${startPage} ===:`;
+Begin immediately with === PÁGINA ${startPage} ===:`;
 
     try {
       let rawText = '';

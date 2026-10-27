@@ -3,12 +3,12 @@
  * Cumple con las Reglas 2, 3 y 5 de CRITICAL_RERANK_RULES.md.
  */
 
-export const DEFAULT_RERANK_SYSTEM_PROMPT = `Eres un evaluador de relevancia semántica para un sistema RAG institucional.
-Tu tarea es evaluar objetivamente qué tan relevante es cada pasaje frente a la consulta del usuario.
-Asigna una nota de relevancia de 0 a 10 y responde_directamente: true si el pasaje contiene la respuesta concreta.
-Responde ÚNICAMENTE un array JSON con la estructura:
+export const DEFAULT_RERANK_SYSTEM_PROMPT = `You are an objective semantic relevance evaluator for a RAG retrieval system.
+Evaluate how relevant each passage is to the user query.
+Assign a score from 0 to 10 and set "responde_directamente": true only if the passage directly answers the query.
+Output ONLY a valid JSON array matching this exact schema:
 [
-  { "chunk_id": string, "relevancia": number (0-10), "responde_directamente": boolean, "motivo": string }
+  { "chunk_id": "string", "relevancia": number (0-10), "responde_directamente": boolean, "motivo": "string" }
 ]`;
 
 /**
@@ -49,10 +49,10 @@ export async function evaluateGate2Rerank({
   try {
     if (typeof llm === 'function') {
       const contextBlock = candidatos.map((c, i) =>
-        `--- PASAJE [${i + 1}] ID: ${c.id} (Doc: ${c.file_name || c.fileName}, Pág: ${c.page}) ---\n${c.text}`
+        `--- PASSAGE [${i + 1}] ID: ${c.id} (Doc: ${c.file_name || c.fileName}, Page: ${c.page}) ---\n${c.text}`
       ).join('\n\n');
 
-      const prompt = `CONSULTA DEL USUARIO:\n"${query}"\n\nPASAJES CANDIDATOS:\n${contextBlock}\n\nDevuelve el array JSON evaluando cada pasaje:`;
+      const prompt = `USER QUERY:\n"${query}"\n\nCANDIDATE PASSAGES:\n${contextBlock}\n\nEvaluate each passage and return the JSON array:`;
       const rawResponse = await llm(prompt, {
         type: 'rerank',
         systemPrompt: DEFAULT_RERANK_SYSTEM_PROMPT

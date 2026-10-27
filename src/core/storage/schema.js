@@ -48,4 +48,15 @@ CREATE TRIGGER IF NOT EXISTS chunks_au AFTER UPDATE ON chunks BEGIN
   INSERT INTO chunks_fts(rowid, text, section, header)
   VALUES (new.rowid, new.text, new.section, new.header);
 END;
+
+CREATE TABLE IF NOT EXISTS ocr_cache (
+  document_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  page INTEGER NOT NULL,
+  text TEXT NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (document_id, page)
+);
+
+CREATE INDEX IF NOT EXISTS idx_ocr_doc ON ocr_cache(document_id);
 `;

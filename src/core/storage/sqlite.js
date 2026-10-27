@@ -129,6 +129,53 @@ export class SqliteStorage {
   }
 
   /**
+   * Guarda un lote de páginas transcritas por OCR en la tabla ocr_cache.
+   * @param {string} documentId
+   * @param {string} fileName
+   * @param {Array<{ num: number, text: string }>} pages
+   */
+  saveOcrBatch(documentId, fileName, pages = []) {
+    if (!pages || pages.length === 0) return;
+    this.db.exec('BEGIN TRANSACTION;');
+    try {
+      const insertOcr = this.db.prepare(`
+        INSERT OR REPLACE INTO ocr_cache (document_id, file_name, page, text, updated_at)
+        VALUES (?, ?, ?, ?, ?)
+      `);
+      const now = Date.now();
+      for (const p of pages) {
+        insertOcr.run(documentId, fileName, Number(p.num), p.text, now);
+      }
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
+  /**
+   * Obtiene todas las páginas transcritas por OCR para un documento.
+   * @param {string} documentId
+   * @returns {Array<{ num: number, text: string }>}
+   */
+  getOcrPages(documentId) {
+    const rows = this.db.prepare(`
+      SELECT page as num, text FROM ocr_cache
+      WHERE document_id = ?
+      ORDER BY page ASC
+    `).all(documentId);
+    return rows.map(r => ({ num: Number(r.num), text: r.text }));
+  }
+
+  /**
+   * Limpia las páginas en caché de OCR para un documento.
+   * @param {string} documentId
+   */
+  clearOcrPages(documentId) {
+    this.db.prepare('DELETE FROM ocr_cache WHERE document_id = ?').run(documentId);
+  }
+
+  /**
    * Búsqueda léxica FTS5 con BM25.
    * @param {string} query
    * @param {Object} [options]
@@ -140,7 +187,6 @@ export class SqliteStorage {
   search(query, { k = 16, category = null, fileName = null } = {}) {
     if (!query || typeof query !== 'string' || !query.trim()) return [];
 
-    // Limpiar caracteres especiales de FTS5 para evitar errores de sintaxis
     const cleanTokens = query
       .replace(/[^\w\sáéíóúÁÉÍÓÚñÑ]/g, ' ')
       .trim()
@@ -149,7 +195,6 @@ export class SqliteStorage {
 
     if (cleanTokens.length === 0) return [];
 
-    // En FTS5 unimos los términos con OR para mayor recall o usamos MATCH
     const ftsQuery = cleanTokens.map(t => `"${t}"*`).join(' OR ');
 
     let sql = `
@@ -188,6 +233,7 @@ export class SqliteStorage {
    */
   deleteDocument(id) {
     this.db.prepare('DELETE FROM documents WHERE id = ?').run(id);
+    this.clearOcrPages(id);
   }
 
   close() {

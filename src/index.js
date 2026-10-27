@@ -130,8 +130,14 @@ export class CiteRag {
         continue;
       }
 
-      // Extraer páginas de texto
-      const pages = await extractDocument(filePath);
+      // Extraer páginas de texto (con soporte OCR en SQLite y fallback LLM)
+      const pages = await extractDocument(filePath, {
+        storage: this.storage,
+        documentId: docId,
+        fileName,
+        category: fileCategory,
+        llm: this.llm
+      });
 
       // Construir AST continuo
       const ast = buildDocumentAST(pages, { fileName, category: fileCategory });

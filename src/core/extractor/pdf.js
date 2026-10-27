@@ -39,8 +39,10 @@ Formatting instructions:
 2. Begin each page with this exact marker:
 === PÁGINA X ===
 (where X is the physical document page number, from ${rangeStart} to ${rangeEnd}).
-3. Structure all chapters, sections, articles, tables, numbers, and bullet points clearly in Markdown, retaining original wording, codes, and numerical data in their original language.
-4. If a page within range is completely blank or contains only unreadable stamps, write === PÁGINA X === followed by "[Página sin texto normativo]".
+3. Structure the document using standard Markdown headings: # for major titles/chapters, ## for sections, ### for articles or subsections.
+4. Format any tables using standard Markdown pipes (| Col 1 | Col 2 |) and lists with standard bullets (- or 1.).
+5. Retain original wording, codes, numerical data, and legal text in their original language.
+6. If a page within range is completely blank or contains only unreadable stamps, write === PÁGINA X === followed by "[Página sin texto normativo]".
 
 Begin with === PÁGINA ${rangeStart} ===:`;
   }
@@ -53,8 +55,10 @@ Rules:
 2. Precede each page with this exact delimiter:
 === PÁGINA X ===
 (where X is the physical document page number, from ${rangeStart} to ${rangeEnd}).
-3. Extract all titles, articles, sections, tables, and paragraphs in clear Markdown format, preserving numbers, codes, and exact text in the original language.
-4. If a page has no readable normative text or only unreadable stamps, write === PÁGINA X === followed by "[Página sin texto normativo]".
+3. Format output in clean Markdown: use # for main titles/chapters, ## for sections/divisions, and ### for articles or subsections.
+4. Format tables using standard Markdown pipes (| Header 1 | Header 2 |) and lists with standard bullets (- or 1.).
+5. Preserve exact wording, codes, numbers, and paragraphs in the original language.
+6. If a page has no readable normative text or only unreadable stamps, write === PÁGINA X === followed by "[Página sin texto normativo]".
 
 Begin immediately with === PÁGINA ${rangeStart} ===:`;
 }

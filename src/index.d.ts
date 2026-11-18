@@ -104,8 +104,10 @@ export interface ConsultarResult {
     chunk_id: string;
     texto_literal: string;
     fileName?: string;
+    documento?: string;
     categoria?: string;
     pagina?: number;
+    seccion?: string | null;
   }>;
   metricas: {
     candidatosCount: number;
@@ -148,6 +150,44 @@ export class CiteRag {
    * Requiere haber configurado la opción `llm` en el constructor.
    */
   consultar(options: ConsultarOptions): Promise<ConsultarResult>;
+
+  /**
+   * Elimina un documento del índice por nombre de archivo (y opcionalmente por categoría).
+   */
+  deleteDocument(fileName: string, options?: { category?: string }): {
+    documentsDeleted: number;
+    chunksDeleted: number;
+  };
+
+  /**
+   * Lista los documentos indexados (opcionalmente filtrados por categoría).
+   */
+  listDocuments(options?: { category?: string | string[] }): Array<{
+    id: string;
+    file_path: string;
+    file_name: string;
+    category: string;
+    hash: string;
+    indexed_at: number;
+  }>;
+
+  /**
+   * Retorna estadísticas agregadas de documentos y chunks indexados.
+   */
+  getStats(options?: { category?: string | string[] }): {
+    totalDocumentos: number;
+    totalChunks: number;
+    archivos: Array<{
+      file_name: string;
+      category: string;
+      chunks: number;
+    }>;
+  };
+
+  /**
+   * Ejecuta una función con una instancia de CiteRag y garantiza el cierre de SQLite en finally.
+   */
+  static withEngine<T>(options: CiteRagOptions, fn: (engine: CiteRag) => Promise<T> | T): Promise<T>;
 
   /**
    * Cierra las conexiones activas a la base de datos SQLite.

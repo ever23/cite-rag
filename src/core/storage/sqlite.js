@@ -3,6 +3,22 @@ import fs from 'fs';
 import path from 'path';
 import { CREATE_TABLES_SQL } from './schema.js';
 
+/**
+ * Normaliza un filtro de categoría (`string | string[]`) ignorando valores vacíos.
+ * @param {string|string[]|null|undefined} category
+ * @returns {string|string[]|null}
+ */
+export function normalizeCategoryFilter(category) {
+  if (!category) return null;
+  const list = Array.isArray(category) ? category : [category];
+  const cleaned = list
+    .filter(c => typeof c === 'string')
+    .map(c => c.trim())
+    .filter(Boolean);
+  if (cleaned.length === 0) return null;
+  return cleaned.length === 1 ? cleaned[0] : cleaned;
+}
+
 export class SqliteStorage {
   /**
    * @param {string} dbPath - Ruta al archivo SQLite o ':memory:'
@@ -38,8 +54,9 @@ export class SqliteStorage {
   saveDocument({ id, filePath, fileName, category = 'general', hash, chunks = [] }) {
     this.db.exec('BEGIN TRANSACTION;');
     try {
-      // Eliminar versión previa si existe
-      this.db.prepare('DELETE FROM documents WHERE id = ?').run(id);
+      // Eliminar versión previa por ID o por (file_name, category) en la misma transacción
+      this.db.prepare('DELETE FROM chunks WHERE file_name = ? AND category = ?').run(fileName, category);
+      this.db.prepare('DELETE FROM documents WHERE id = ? OR (file_name = ? AND category = ?)').run(id, fileName, category);
 
       // Insertar documento
       this.db.prepare(`
@@ -94,11 +111,58 @@ export class SqliteStorage {
   }
 
   /**
-   * Lista todos los documentos indexados.
+   * Construye una cláusula SQL `AND <column> ...` a partir de un filtro de categoría.
+   * @private
+   */
+  _buildCategoryCondition(category, column = 'category') {
+    const normalized = normalizeCategoryFilter(category);
+    if (!normalized) return { clause: '', params: [] };
+    if (Array.isArray(normalized)) {
+      const placeholders = normalized.map(() => '?').join(', ');
+      return { clause: ` AND ${column} IN (${placeholders})`, params: normalized };
+    }
+    return { clause: ` AND ${column} = ?`, params: [normalized] };
+  }
+
+  /**
+   * Lista los documentos indexados (opcionalmente filtrados por categoría).
+   * @param {Object} [options]
+   * @param {string|string[]} [options.category]
    * @returns {Array<Object>}
    */
-  listDocuments() {
-    return this.db.prepare('SELECT * FROM documents ORDER BY file_name ASC').all();
+  listDocuments({ category = null } = {}) {
+    const { clause, params } = this._buildCategoryCondition(category, 'category');
+    return this.db
+      .prepare(`SELECT * FROM documents WHERE 1=1${clause} ORDER BY file_name ASC`)
+      .all(...params);
+  }
+
+  /**
+   * Retorna estadísticas agregadas de chunks y documentos indexados.
+   * @param {Object} [options]
+   * @param {string|string[]} [options.category]
+   * @returns {{ totalDocumentos: number, totalChunks: number, archivos: Array<{ file_name: string, category: string, chunks: number }> }}
+   */
+  getStats({ category = null } = {}) {
+    const { clause, params } = this._buildCategoryCondition(category, 'category');
+    const archivos = this.db.prepare(`
+      SELECT file_name, category, COUNT(*) as chunks
+      FROM chunks
+      WHERE 1=1${clause}
+      GROUP BY file_name, category
+      ORDER BY category ASC, file_name ASC
+    `).all(...params).map(r => ({
+      file_name: r.file_name,
+      category: r.category,
+      chunks: Number(r.chunks)
+    }));
+
+    const totalChunks = archivos.reduce((acc, a) => acc + a.chunks, 0);
+    return {
+      totalDocumentos: archivos.length,
+      totalChunks,
+      archivos
+    };
   }
 
   /**
@@ -205,15 +269,10 @@ export class SqliteStorage {
     `;
     const params = [ftsQuery];
 
-    if (category) {
-      if (Array.isArray(category)) {
-        const placeholders = category.map(() => '?').join(', ');
-        sql += ` AND c.category IN (${placeholders})`;
-        params.push(...category);
-      } else {
-        sql += ' AND c.category = ?';
-        params.push(category);
-      }
+    const { clause, params: catParams } = this._buildCategoryCondition(category, 'c.category');
+    if (clause) {
+      sql += clause;
+      params.push(...catParams);
     }
 
     if (fileName) {
@@ -228,7 +287,7 @@ export class SqliteStorage {
   }
 
   /**
-   * Elimina un documento y sus chunks en cascada.
+   * Elimina un documento por su ID y sus chunks/OCR en cascada.
    * @param {string} id
    */
   deleteDocument(id) {
@@ -236,7 +295,47 @@ export class SqliteStorage {
     this.clearOcrPages(id);
   }
 
+  /**
+   * Elimina un documento por su nombre de archivo (y opcionalmente categoría) de documents, chunks y ocr_cache.
+   * @param {string} fileName
+   * @param {Object} [options]
+   * @param {string} [options.category]
+   * @returns {{ documentsDeleted: number, chunksDeleted: number }}
+   */
+  deleteDocumentByName(fileName, { category = null } = {}) {
+    if (!fileName || typeof fileName !== 'string') {
+      return { documentsDeleted: 0, chunksDeleted: 0 };
+    }
+    const cleanCat = typeof category === 'string' && category.trim() ? category.trim() : null;
+
+    this.db.exec('BEGIN TRANSACTION;');
+    try {
+      let chunksRes;
+      let docsRes;
+      if (cleanCat) {
+        const docId = `${cleanCat}:${fileName}`.toLowerCase();
+        chunksRes = this.db.prepare('DELETE FROM chunks WHERE file_name = ? AND category = ?').run(fileName, cleanCat);
+        docsRes = this.db.prepare('DELETE FROM documents WHERE id = ? OR (file_name = ? AND category = ?)').run(docId, fileName, cleanCat);
+        this.db.prepare('DELETE FROM ocr_cache WHERE document_id = ?').run(docId);
+      } else {
+        chunksRes = this.db.prepare('DELETE FROM chunks WHERE file_name = ?').run(fileName);
+        docsRes = this.db.prepare('DELETE FROM documents WHERE file_name = ?').run(fileName);
+        this.db.prepare('DELETE FROM ocr_cache WHERE file_name = ?').run(fileName);
+      }
+      this.db.exec('COMMIT;');
+      return {
+        documentsDeleted: Number(docsRes.changes || 0),
+        chunksDeleted: Number(chunksRes.changes || 0)
+      };
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
+  }
+
   close() {
+    if (this._closed) return;
+    this._closed = true;
     this.db.close();
   }
 }

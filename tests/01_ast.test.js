@@ -154,4 +154,18 @@ test('03. AST Chunker: Fusión inter-página y Herencia de Tablas', async (t) =>
     // El segundo chunk debe heredar la fila cabecera
     assert.ok(tableChunks[1].text.includes('| Código | Nombre de Unidad | Créditos |'));
   });
+
+  await t.test('3. Prefijo de categoría en chunkId evita colisiones entre categorías distintas', () => {
+    const astA = buildDocumentAST([{ num: 1, text: '# Manual\nContenido de normativa vigente.' }]);
+    const astB = buildDocumentAST([{ num: 1, text: '# Manual\nContenido de ejemplos prácticos.' }]);
+
+    const chunksNormativa = compileASTToChunks(astA, { fileName: 'manual.pdf', category: 'Normativa' });
+    const chunksEjemplos = compileASTToChunks(astB, { fileName: 'manual.pdf', category: 'ejemplos' });
+    const chunksDefault = compileASTToChunks(astA, { fileName: 'manual.pdf' });
+
+    assert.strictEqual(chunksNormativa[0].id, 'normativa:manual.pdf#p1-c0');
+    assert.strictEqual(chunksEjemplos[0].id, 'ejemplos:manual.pdf#p1-c0');
+    assert.strictEqual(chunksDefault[0].id, 'general:manual.pdf#p1-c0');
+    assert.notStrictEqual(chunksNormativa[0].id, chunksEjemplos[0].id);
+  });
 });

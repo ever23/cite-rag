@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
-import { SqliteStorage } from './core/storage/sqlite.js';
+import { SqliteStorage, normalizeCategoryFilter } from './core/storage/sqlite.js';
 import { extractDocument, SUPPORTED_EXTENSIONS } from './core/extractor/index.js';
 import { buildDocumentAST } from './core/ast/parser.js';
 import { compileASTToChunks } from './core/ast/chunker.js';
@@ -185,7 +185,8 @@ export class CiteRag {
    * @returns {Promise<{ chunks: Array<Object>, totalMatches: number, query: string }>}
    */
   async search(query, { k = this.topK, category = null, fileName = null } = {}) {
-    const candidates = this.storage.search(query, { k, category, fileName });
+    const categoryFilter = normalizeCategoryFilter(category);
+    const candidates = this.storage.search(query, { k, category: categoryFilter, fileName });
     if (candidates.length === 0) {
       return { chunks: [], totalMatches: 0, query };
     }
@@ -234,10 +235,7 @@ export class CiteRag {
     }
 
     // Resolver categorías
-    const catParam = categoria || carrera;
-    const categoryFilter = catParam
-      ? (Array.isArray(catParam) ? catParam : [catParam])
-      : null;
+    const categoryFilter = normalizeCategoryFilter(categoria || carrera);
 
     // 1. Búsqueda Léxica SQLite FTS5 (BM25)
     const candidates = this.storage.search(pregunta, {
@@ -296,7 +294,7 @@ export class CiteRag {
       maxFinalChunks: this.maxFinalChunks
     });
 
-    // GENERACIÓN CON CITAS (Si no hay LLM configurado, devuelve los fragmentos en texto)
+    // GENERACIÓN CON CITAS (Si no hay LLM configurado, devuelve los fragmentos en texto y citas hidratadas)
     if (!this.llm) {
       return {
         estado: 'respondido',
@@ -306,7 +304,15 @@ export class CiteRag {
           categoria: c.category,
           pagina: c.page
         })),
-        citas: [],
+        citas: finalChunks.map(c => ({
+          chunk_id: c.id,
+          texto_literal: c.text,
+          fileName: c.file_name,
+          documento: c.file_name,
+          categoria: c.category,
+          pagina: c.page,
+          seccion: c.section || null
+        })),
         metricas
       };
     }
@@ -391,6 +397,53 @@ export class CiteRag {
       citas: citasValidadas,
       metricas
     };
+  }
+
+  /**
+   * Elimina un documento del índice por nombre de archivo (y opcionalmente por categoría).
+   * @param {string} fileName
+   * @param {Object} [options]
+   * @param {string} [options.category]
+   * @returns {{ documentsDeleted: number, chunksDeleted: number }}
+   */
+  deleteDocument(fileName, options = {}) {
+    return this.storage.deleteDocumentByName(fileName, options);
+  }
+
+  /**
+   * Lista los documentos indexados (opcionalmente filtrados por categoría).
+   * @param {Object} [options]
+   * @param {string|string[]} [options.category]
+   * @returns {Array<Object>}
+   */
+  listDocuments(options = {}) {
+    return this.storage.listDocuments(options);
+  }
+
+  /**
+   * Retorna estadísticas agregadas de documentos y chunks indexados.
+   * @param {Object} [options]
+   * @param {string|string[]} [options.category]
+   * @returns {{ totalDocumentos: number, totalChunks: number, archivos: Array<{ file_name: string, category: string, chunks: number }> }}
+   */
+  getStats(options = {}) {
+    return this.storage.getStats(options);
+  }
+
+  /**
+   * Ejecuta una función con una instancia de CiteRag y garantiza el cierre de SQLite en finally.
+   * @template T
+   * @param {Object} options
+   * @param {(engine: CiteRag) => Promise<T>|T} fn
+   * @returns {Promise<T>}
+   */
+  static async withEngine(options, fn) {
+    const engine = new CiteRag(options);
+    try {
+      return await fn(engine);
+    } finally {
+      engine.close();
+    }
   }
 
   close() {

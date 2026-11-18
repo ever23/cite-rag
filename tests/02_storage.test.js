@@ -70,5 +70,48 @@ test('02. Storage: SQLite FTS5 en memoria', async (t) => {
     assert.strictEqual(results.length, 0);
   });
 
+  await t.test('5. getStats, listDocuments y filtros de categoría normalizados', () => {
+    storage.saveDocument({
+      id: 'cat_a:doc.pdf',
+      filePath: '/a/doc.pdf',
+      fileName: 'doc.pdf',
+      category: 'cat_a',
+      hash: 'h1',
+      chunks: [
+        { id: 'cat_a:doc.pdf#p1-c0', page: 1, text: 'Contenido alfa de prueba.' },
+        { id: 'cat_a:doc.pdf#p2-c1', page: 2, text: 'Contenido beta de prueba.' }
+      ]
+    });
+    storage.saveDocument({
+      id: 'cat_b:doc.pdf',
+      filePath: '/b/doc.pdf',
+      fileName: 'doc.pdf',
+      category: 'cat_b',
+      hash: 'h2',
+      chunks: [
+        { id: 'cat_b:doc.pdf#p1-c0', page: 1, text: 'Contenido gamma de prueba.' }
+      ]
+    });
+
+    const statsAll = storage.getStats();
+    assert.strictEqual(statsAll.totalDocumentos, 2);
+    assert.strictEqual(statsAll.totalChunks, 3);
+
+    const statsA = storage.getStats({ category: ['cat_a', '', '  '] });
+    assert.strictEqual(statsA.totalDocumentos, 1);
+    assert.strictEqual(statsA.totalChunks, 2);
+
+    // Filtro vacío/inválido no rompe SQLite
+    const emptyCatSearch = storage.search('Contenido', { category: [] });
+    assert.strictEqual(emptyCatSearch.length, 3);
+
+    assert.strictEqual(storage.listDocuments({ category: 'cat_b' }).length, 1);
+
+    const del = storage.deleteDocumentByName('doc.pdf', { category: 'cat_a' });
+    assert.strictEqual(del.documentsDeleted, 1);
+    assert.strictEqual(del.chunksDeleted, 2);
+    assert.strictEqual(storage.getStats().totalChunks, 1);
+  });
+
   storage.close();
 });

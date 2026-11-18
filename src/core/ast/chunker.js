@@ -51,7 +51,8 @@ export function compileASTToChunks(ast, {
     }
 
     const safePage = Number(pageNum || 1);
-    const chunkId = `${fileName}#p${safePage}-c${chunkIndex++}`;
+    const catPrefix = String(category || 'general').toLowerCase();
+    const chunkId = `${catPrefix}:${fileName}#p${safePage}-c${chunkIndex++}`;
     chunks.push({
       id: chunkId,
       fileName,
